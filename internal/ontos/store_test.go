@@ -1,6 +1,7 @@
 package ontos
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -118,6 +119,39 @@ func TestUnparseableFileIsALoadError(t *testing.T) {
 	loaded := mustLoad(t, s.Dir)
 	if len(loaded.Problems) != 1 || !strings.Contains(loaded.Problems[0], "broken.json") {
 		t.Errorf("Problems = %v, want one naming broken.json", loaded.Problems)
+	}
+}
+
+// Load reads files concurrently; what it returns must not depend on which
+// read finished first.
+func TestLoadIsDeterministic(t *testing.T) {
+	s := newStore(t, "")
+	mustSubject(t, s, &Subject{Name: "repo"})
+	ids := map[string]bool{}
+	for range 3 * loadWorkers {
+		ids[mustEntry(t, s, Entry{Title: "t", Category: "map", Subjects: []string{"repo"}}).ID] = true
+	}
+	var want []string
+	for i := range 3 * loadWorkers {
+		name := fmt.Sprintf("broken%02d.json", i)
+		if err := os.WriteFile(filepath.Join(s.Dir, "entries", name), []byte("{"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, filepath.Join("entries", name))
+	}
+
+	for range 5 {
+		loaded := mustLoad(t, s.Dir)
+		if len(loaded.Entries) != len(ids) {
+			t.Fatalf("loaded %d entries, want %d", len(loaded.Entries), len(ids))
+		}
+		var got []string
+		for _, p := range loaded.Problems {
+			got = append(got, p[:strings.Index(p, ":")])
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("Problems not in file order:\n got  %v\n want %v", got, want)
+		}
 	}
 }
 

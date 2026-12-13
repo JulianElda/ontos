@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // Schema is the version every file this build writes carries. A file with any
@@ -39,39 +40,45 @@ func (s *Store) subjectsDir() string { return filepath.Join(s.Dir, "subjects") }
 func Load(dir string) (*Store, error) {
 	s := &Store{Dir: dir, Entries: map[string]*Entry{}, Subjects: map[string]*Subject{}}
 
-	if err := s.loadDir("entries", func(name string, data []byte) error {
+	if err := loadDir(s, "entries", func(name string, data []byte) (*Entry, error) {
 		var e Entry
 		if err := decode(data, &e.Schema, &e); err != nil {
-			return err
+			return nil, err
 		}
 		if want := e.ID + ".json"; name != want {
-			return fmt.Errorf("id %q does not match the file name (want %s)", e.ID, want)
+			return nil, fmt.Errorf("id %q does not match the file name (want %s)", e.ID, want)
 		}
 		e.normalize()
-		s.Entries[e.ID] = &e
-		return nil
-	}); err != nil {
+		return &e, nil
+	}, func(e *Entry) { s.Entries[e.ID] = e }); err != nil {
 		return nil, err
 	}
 
-	if err := s.loadDir("subjects", func(name string, data []byte) error {
+	if err := loadDir(s, "subjects", func(name string, data []byte) (*Subject, error) {
 		var sub Subject
 		if err := decode(data, &sub.Schema, &sub); err != nil {
-			return err
+			return nil, err
 		}
 		if want := subjectFile(sub.Name); name != want {
-			return fmt.Errorf("name %q does not match the file name (want %s)", sub.Name, want)
+			return nil, fmt.Errorf("name %q does not match the file name (want %s)", sub.Name, want)
 		}
 		sub.normalize()
-		s.Subjects[sub.Name] = &sub
-		return nil
-	}); err != nil {
+		return &sub, nil
+	}, func(sub *Subject) { s.Subjects[sub.Name] = sub }); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Store) loadDir(sub string, load func(name string, data []byte) error) error {
+// loadWorkers bounds how many files are open at once. The win is overlapping
+// reads, which matters most when the sync client fetches files on demand.
+const loadWorkers = 16
+
+// loadDir reads and parses every file in sub concurrently, then adds the
+// results in directory order, so Problems and the maps come out the same as a
+// serial read would leave them. parse runs on many goroutines and must not
+// touch the Store; add runs on this one.
+func loadDir[T any](s *Store, sub string, parse func(name string, data []byte) (T, error), add func(T)) error {
 	dir := filepath.Join(s.Dir, sub)
 	files, err := os.ReadDir(dir)
 	if err != nil {
@@ -80,6 +87,7 @@ func (s *Store) loadDir(sub string, load func(name string, data []byte) error) e
 		}
 		return err
 	}
+	var names []string
 	for _, f := range files {
 		name := f.Name()
 		switch {
@@ -91,13 +99,39 @@ func (s *Store) loadDir(sub string, load func(name string, data []byte) error) e
 			s.Conflicts = append(s.Conflicts, filepath.Join(sub, name))
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err == nil {
-			err = load(name, data)
+		names = append(names, name)
+	}
+
+	type result struct {
+		v   T
+		err error
+	}
+	results := make([]result, len(names))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range min(loadWorkers, len(names)) {
+		wg.Go(func() {
+			for i := range next {
+				data, err := os.ReadFile(filepath.Join(dir, names[i]))
+				if err == nil {
+					results[i].v, err = parse(names[i], data)
+				}
+				results[i].err = err
+			}
+		})
+	}
+	for i := range names {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+
+	for i, r := range results {
+		if r.err != nil {
+			s.Problems = append(s.Problems, fmt.Sprintf("%s: %v", filepath.Join(sub, names[i]), r.err))
+			continue
 		}
-		if err != nil {
-			s.Problems = append(s.Problems, fmt.Sprintf("%s: %v", filepath.Join(sub, name), err))
-		}
+		add(r.v)
 	}
 	return nil
 }
