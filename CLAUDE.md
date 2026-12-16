@@ -11,11 +11,13 @@ Branch is `master`.
 
 ## Setup
 
-`flake.nix` pins the toolchain the checks below need (Go, `golangci-lint`, `shellcheck`, `shfmt`)
-in a dev shell, and `.envrc` loads it on `cd`. `./scripts/setup.sh` is idempotent: it seeds the
-config, creates the store, builds `~/.local/bin/ontos`, links `skills/*/` into
-`~/.claude/skills/`, and prints the settings to add by hand. **Re-run it after every edit to
-the Go sources**: the hook runs the installed binary, not this checkout.
+`flake.nix` pins the toolchain the checks below need (`just`, Go, `golangci-lint`, `shellcheck`,
+`shfmt`) in a dev shell, and `.envrc` loads it on `cd`. `./scripts/setup.sh` (`just install`) is
+idempotent: it seeds the config, creates the store, builds `~/.local/bin/ontos`, links
+`skills/*/` into `~/.claude/skills/`, and prints the settings to add by hand. **Re-run it after
+every edit to the Go sources, and after a `git pull` that brought some**: the hook runs the
+installed binary, not this checkout. Edits to an existing skill need no re-run, since the links
+point into the checkout; a new skill does.
 
 ## The Go code
 
@@ -69,16 +71,22 @@ ports `.claude-docs`. It carries its own copy of the category table from `DESIGN
 runs in other repos where `DESIGN.md` is not at hand: change one, change the other. Every
 `ontos` verb and flag it names must exist in `ontos help`.
 
-## Checks
+## Commands
 
-```
-test -z "$(gofmt -l .)"
-go vet ./...
-go test ./...
-golangci-lint run ./...
-shellcheck -s bash scripts/setup.sh
-shfmt -i 2 -d scripts/setup.sh
+Tasks run through the [`justfile`](justfile); `just` lists them.
+
+```bash
+just                # list the recipes
+just ci             # format-check, lint, check, test: run before committing
+just format         # gofmt + shfmt (just format-check to only check)
+just check          # go vet
+just lint           # golangci-lint, shellcheck on scripts/setup.sh
+just test           # go test ./...
+just test -run TestContextWithoutConfigExitsZero
+just install        # scripts/setup.sh: rebuild ~/.local/bin/ontos
+just bump-toolchain # nix flake update, then re-pin go.mod's go line
 ```
 
 `gofmt -l` lists unformatted files but exits 0, so the emptiness test is what makes it fail.
-`shfmt` with no path reads stdin, so it needs the file named.
+`shfmt` with no path reads stdin, so it needs the file named. `bump-toolchain` re-pins go.mod
+because `flake.nix` sets `GOTOOLCHAIN=local` and go.mod names exactly the Go the flake ships.
