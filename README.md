@@ -19,7 +19,8 @@ It seeds `~/.config/ontos/config.toml` (never overwriting it), creates the store
 (`~/ontos` by default; point `store` at a synced folder and re-run), builds
 `~/.local/bin/ontos`, links `skills/*/` into `~/.claude/skills/`, and prints the
 `Bash(ontos:*)` permission, the `SessionStart` hook and the `CLAUDE.md` lines to add by hand.
-The script never edits Claude Code's files itself.
+The script never edits Claude Code's files itself. Re-run it after pulling Go changes, since
+the hook runs the installed binary; inside the dev shell that is `just install`.
 
 ### Setting up with an agent
 
