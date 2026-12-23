@@ -46,7 +46,7 @@ func BuildContext(dir string) *Context {
 		c.Missing = err.Error()
 		return c
 	}
-	s, err := Load(cfg.Store)
+	s, err := Open(cfg, SyncAlways)
 	if err != nil {
 		c.Missing = err.Error()
 		return c
@@ -136,6 +136,7 @@ func (s *Store) Report() []string {
 	for _, p := range s.Problems {
 		out = append(out, "did not load: "+p)
 	}
+	out = append(out, s.Notes...)
 	for _, sub := range s.SortedSubjects() {
 		for _, name := range s.UnknownUses(sub) {
 			out = append(out, fmt.Sprintf("subject %q uses %q, which is not a subject (fix: `ontos subject add --name %s`, or `ontos subject update %s --uses …`)", sub.Name, name, name, sub.Name))

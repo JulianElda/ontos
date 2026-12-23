@@ -30,6 +30,12 @@ type Store struct {
 	// Problems are files that could not be loaded, one line each naming the
 	// file. Reads carry on without them; writes refuse (see Writable).
 	Problems []string
+	// Notes are things a reader should hear that do not stop a write, such
+	// as a Dropbox copy that could not be brought up to date.
+	Notes []string
+	// ReadOnly, when set, is why this store cannot be written: it is a
+	// Dropbox copy, which only ever changes by syncing.
+	ReadOnly string
 }
 
 func (s *Store) entriesDir() string  { return filepath.Join(s.Dir, "entries") }
@@ -164,6 +170,9 @@ func decode(data []byte, schema *int, v any) error {
 // one a write could contradict without knowing, so nothing is written until it
 // is fixed or removed.
 func (s *Store) Writable() error {
+	if s.ReadOnly != "" {
+		return errors.New(s.ReadOnly)
+	}
 	if len(s.Problems) == 0 {
 		return nil
 	}

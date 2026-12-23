@@ -46,8 +46,23 @@ Point an agent at this section. It needs `go` on `PATH` (`nix develop` in this c
 | `ontos update <id> …` | Changes only the fields given; a list flag replaces the list |
 | `ontos delete <id>` | Removes an entry and every `related` pointer to it |
 | `ontos subject add/update/list/which` | Manages subjects; `which` shows how a directory resolved |
+| `ontos dropbox login/sync` | A read-only Dropbox copy of the store, for where the Dropbox app doesn't run |
 
 Every read verb takes `--json`. `ontos help` lists every flag.
+
+### Without the Dropbox app
+
+A cloud session can't see a synced folder, so it reads a copy through the Dropbox API instead.
+The store has to sit in a Dropbox app folder:
+
+1. At dropbox.com/developers/apps, create a *Scoped access* app with *App folder* access. On its
+   Permissions tab tick `files.metadata.read`, `files.content.read` and `files.content.write` (writes come later; a token keeps the permissions it was issued with), then Submit.
+2. Move the store into `~/Dropbox/Apps/<app name>/` and point `store` there on every machine
+   that has the Dropbox app.
+3. In your own terminal, so the token never passes through an agent:
+   `ontos dropbox login --app-key <key> | kleidos set ONTOS_DROPBOX_REFRESH_TOKEN --stdin`.
+4. Where the copy is wanted, set `ONTOS_DROPBOX_REFRESH_TOKEN`, and give the config a local
+   `store` plus `[dropbox]` with `app_key`. `ontos dropbox sync` checks it works.
 
 ## A first subject
 

@@ -48,6 +48,14 @@ subjects:
   ontos subject which [path]        how path resolves to a subject, step by step,
       or what subject add would create there when nothing resolves
 
+dropbox (only where the Dropbox app does not run, such as a cloud session):
+  ontos dropbox login --app-key <key>
+      asks Dropbox for access in a browser, then prints a refresh token, and
+      only that, to stdout. Run it yourself; save the token as
+      ONTOS_DROPBOX_REFRESH_TOKEN where [dropbox] is set in the config.
+  ontos dropbox sync                brings the local copy up to date (context does
+                                    this on every start); the copy is read-only
+
 categories: map mechanism invariant gotcha procedure diagnosis gap reference
 certainty:  confirmed (ran it or read it in code), inferred, suspected
 `
@@ -90,6 +98,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = a.cmdDelete(rest)
 	case "subject":
 		err = a.cmdSubject(rest)
+	case "dropbox":
+		err = a.cmdDropbox(rest)
 	case "-h", "--help", "help":
 		a.printf("%s", usage)
 		return 0
@@ -116,7 +126,7 @@ func (a *app) load() (*ontos.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := ontos.Load(cfg.Store)
+	s, err := ontos.Open(cfg, ontos.SyncIfMissing)
 	if err != nil {
 		return nil, err
 	}

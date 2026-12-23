@@ -22,6 +22,16 @@ var Categories = []string{"map", "mechanism", "invariant", "gotcha", "procedure"
 type Config struct {
 	Store   string        `toml:"store"`
 	Context ContextConfig `toml:"context"`
+	// Dropbox, when set, makes Store a local copy of a Dropbox app folder,
+	// fetched through the API, for machines without the Dropbox app.
+	Dropbox *DropboxConfig `toml:"dropbox"`
+}
+
+// DropboxConfig names the Dropbox app whose folder holds the store. The app
+// key is not a secret; the refresh token is, so it comes from the
+// environment (RefreshTokenEnv), never from this file.
+type DropboxConfig struct {
+	AppKey string `toml:"app_key"`
 }
 
 type ContextConfig struct {
@@ -62,12 +72,18 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
-		return nil, fmt.Errorf("%s: unknown key %q (known: store, context.full, context.index)", path, undecoded[0].String())
+		return nil, fmt.Errorf("%s: unknown key %q (known: store, context.full, context.index, dropbox.app_key)", path, undecoded[0].String())
 	}
 
 	c.Store = Expand(c.Store)
 	if c.Store == "" {
 		return nil, fmt.Errorf("%s: `store` is unset; set it to the folder that holds the entries and subjects", path)
+	}
+	if c.Dropbox != nil {
+		c.Dropbox.AppKey = strings.TrimSpace(c.Dropbox.AppKey)
+		if c.Dropbox.AppKey == "" {
+			return nil, fmt.Errorf("%s: [dropbox] has no app_key; set it to the app key on the Dropbox app's Settings tab, or remove [dropbox] on a machine where the Dropbox app syncs the store", path)
+		}
 	}
 	if !md.IsDefined("context") {
 		c.Context = DefaultContext()

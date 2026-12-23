@@ -101,6 +101,28 @@ Also a schema version on each file.
   routed between. Each machine has exactly one store.
 - **Config:** `~/.config/ontos/config.toml`, local to each machine and not synced. It holds the
   store path and context loading. Nothing machine-specific goes into the store.
+- **A Dropbox copy, where the Dropbox app doesn't run** (a cloud session). The store lives in a
+  Dropbox *app folder* (`Dropbox/Apps/<app>/`), which the desktop reads like any synced folder. A
+  config with `[dropbox]` instead makes `store` a local copy of that folder, fetched through the
+  API with a refresh token from `ONTOS_DROPBOX_REFRESH_TOKEN` (a secret, so never in the config).
+  - The first sync downloads `entries/` and `subjects/` as one zip each; later ones fetch only
+    what changed since the saved `list_folder` cursor. An expired cursor, or a store folder
+    deleted outright, means a full download again.
+  - `context` syncs on every start. With a copy on hand it gives up after 5 s, carries on with
+    the copy and says so under Problems. With none it waits up to 20 s, since there is nothing
+    to fall back on, and a failure is its one line. Other verbs use the copy as it is and
+    download only a missing one.
+  - Measured against the real API with 187 files: a resume (one `list_folder/continue`) takes
+    about 0.4 s, a first download 2.5–4.5 s. Most of that is `download_zip` streaming the
+    entries zip, which Dropbox builds while sending.
+  - Changed files are fetched one by one, four at a time, only up to 20 of them; past that the
+    two zips are fewer requests. Sixteen parallel downloads drew 429s within seconds. A 429 is
+    waited out (`Retry-After`) up to three times.
+  - The copy is read-only for now: writes are refused, naming the machine to make them on.
+  - Sync state (cursor, time, the current access token) sits in `.ontos-dropbox.json` in the
+    copy's root, mode 0600. A store inside a folder the Dropbox app syncs is refused, so the
+    copy can never be uploaded back.
+  - App folder access limits a leaked token to the store. It's PKCE, so there is no app secret.
 
 ```toml
 store = "~/Cloud/ontos"
@@ -108,6 +130,10 @@ store = "~/Cloud/ontos"
 [context]
 full  = ["map"]
 index = ["mechanism", "invariant", "gotcha", "procedure", "diagnosis", "gap", "reference"]
+
+# Only where the Dropbox app doesn't run; `store` is then a local copy.
+# [dropbox]
+# app_key = "…"
 ```
 
 `full` categories are printed in full at session start. `index` categories get one line per
@@ -124,6 +150,8 @@ entry (title, trigger, id). Removing a category from both means Claude has to se
 | `update <id>` | Changes fields; fields left out stay unchanged; overwrites |
 | `delete <id>` | Removes an entry that's no longer true. Required, since there's no history |
 | `subject add/update/list/which` | Manages subjects; `which` explains how cwd resolved |
+| `dropbox login` | Run by the user: allows the app in a browser and prints a refresh token, only that, to stdout |
+| `dropbox sync` | Brings a Dropbox copy up to date (`context` does it on every start) |
 
 Output is markdown by default, with `--json` as an option. Bodies go through stdin, because
 markdown in shell arguments breaks quoting. Writes are atomic (temp file + rename), and the CLI
@@ -200,6 +228,10 @@ its `full` entries). (b) is the cheapest: it costs one line per package and no e
 and (c) stay open for later without changing the store.
 
 ## v2 candidates
+
+- Writes to a Dropbox copy: upload in `writeJSON` with `WriteMode.update` and the rev last seen,
+  so Dropbox refuses a write over a change made elsewhere, and delete in `DeleteEntry`. Upload
+  first, then write the copy.
 
 - Background transcript pass (`SessionEnd` + `PreCompact` → detached `claude -p` limited to
   `Bash(ontos:*)`), if Claude turns out to forget to write in-session. It would need: untrusted-

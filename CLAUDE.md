@@ -26,6 +26,7 @@ cmd/ontos/main.go          dispatch, usage, run() (main without the exit), flag 
 cmd/ontos/entries.go       search, get, add, update, delete
 cmd/ontos/subjects.go      subject add, update, list, which
 cmd/ontos/context.go       context, which never fails
+cmd/ontos/dropbox.go       dropbox login, dropbox sync
 internal/ontos/config.go   the config, the eight categories, ONTOS_CONFIG
 internal/ontos/store.go    Load, schema check, atomic writes, Writable
 internal/ontos/entry.go    Entry, validation, ids, delete with related cleanup
@@ -36,6 +37,9 @@ internal/ontos/search.go   term matching, scoring, filters
 internal/ontos/context.go  what a session starts with, and its markdown
 internal/ontos/rules.go    the maintenance rules context prints
 internal/ontos/conflicts.go sync-conflict file names
+internal/ontos/dropbox.go  the Dropbox API: tokens, PKCE login, RPC and download calls
+internal/ontos/mirror.go   Sync (a Dropbox copy), Open (sync, then Load)
+internal/dropboxfake/      a fake Dropbox API, imported only by tests
 ```
 
 Rules that hold the design in place:
@@ -51,6 +55,10 @@ Rules that hold the design in place:
   it before any error handling. `BuildContext` has no error return, and anything missing
   becomes one line naming the fix. Keep both properties; `TestContextWithoutConfigExitsZero`
   and `TestContextBadArgumentsExitZero` pin them.
+- **Verbs load through `Open`, not `Load`.** With `[dropbox]` in the config, `Open` syncs the
+  copy first and marks it read-only. `context` gives up on Dropbox after 5 s when it has a copy to
+  fall back on, so a slow API never holds up a session, and waits up to 20 s for a first copy. `TestOpenGivesUp` and
+  `TestContextWithDropbox` pin that.
 - **Reads survive a bad file; writes do not.** A file that fails to load becomes a
   `Store.Problems` line, which `context` prints and other verbs send to stderr. Every write
   checks `Writable` first, so nothing is written over a store that isn't fully read.
