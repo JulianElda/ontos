@@ -11,21 +11,21 @@ default:
 # gofmt and shfmt, writing.
 format:
     gofmt -w .
-    shfmt -i 2 -w scripts/setup.sh
+    shfmt -i 2 -w scripts/setup.sh scripts/cloud-setup.sh
 
 # gofmt and shfmt without writing.
 format-check:
     @test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: the files above need formatting"; exit 1; }
-    shfmt -i 2 -d scripts/setup.sh
+    shfmt -i 2 -d scripts/setup.sh scripts/cloud-setup.sh
 
 # go vet.
 check:
     go vet ./...
 
-# golangci-lint, then shellcheck on the setup script.
+# golangci-lint, then shellcheck on the setup scripts.
 lint:
     golangci-lint run ./...
-    shellcheck -s bash scripts/setup.sh
+    shellcheck -s bash scripts/setup.sh scripts/cloud-setup.sh
 
 # go test.
 test *ARGS:

@@ -64,6 +64,11 @@ The store has to sit in a Dropbox app folder:
 4. Where the copy is wanted, set `ONTOS_DROPBOX_REFRESH_TOKEN`, and give the config a local
    `store` plus `[dropbox]` with `app_key`. `ontos dropbox sync` checks it works.
 
+For Claude Code cloud sessions, [`scripts/cloud-setup.sh`](scripts/cloud-setup.sh) does step 4's
+config and installs ontos: paste it into the cloud environment's setup script. Its header names
+what the environment needs besides: the token as a variable, not a network secret, and the two
+Dropbox API domains. This repo's `.claude/settings.json` then loads the context at session start.
+
 ## A first subject
 
 ```

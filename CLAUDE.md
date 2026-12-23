@@ -22,6 +22,8 @@ point into the checkout; a new skill does.
 `.claude/settings.json` runs `ontos context` at session start only when `CLAUDE_CODE_REMOTE=true`,
 that is in a cloud session, where the global hook doesn't exist. On a desktop it does nothing, so
 the global hook's context isn't loaded twice. Sessions with several repositories skip repo hooks.
+`scripts/cloud-setup.sh` is what the cloud environment's setup script runs (or pastes) to install
+ontos and write the cloud config; it must never fail the setup, so it reports and carries on.
 
 ## The Go code
 
