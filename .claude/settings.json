@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] || exit 0; if command -v ontos >/dev/null; then exec ontos context \"${CLAUDE_PROJECT_DIR:-.}\"; fi; echo '# ontos'; echo; echo 'ontos is not installed in this cloud session, so no repo knowledge loaded (fix: the cloud environment setup script installs it with `go install github.com/JulianElda/ontos/cmd/ontos@latest`).'"
+          }
+        ]
+      }
+    ]
+  }
+}

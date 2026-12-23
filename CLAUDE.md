@@ -19,6 +19,10 @@ every edit to the Go sources, and after a `git pull` that brought some**: the ho
 installed binary, not this checkout. Edits to an existing skill need no re-run, since the links
 point into the checkout; a new skill does.
 
+`.claude/settings.json` runs `ontos context` at session start only when `CLAUDE_CODE_REMOTE=true`,
+that is in a cloud session, where the global hook doesn't exist. On a desktop it does nothing, so
+the global hook's context isn't loaded twice. Sessions with several repositories skip repo hooks.
+
 ## The Go code
 
 ```
