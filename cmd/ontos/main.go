@@ -53,8 +53,10 @@ dropbox (only where the Dropbox app does not run, such as a cloud session):
       asks Dropbox for access in a browser, then prints a refresh token, and
       only that, to stdout. Run it yourself; save the token as
       ONTOS_DROPBOX_REFRESH_TOKEN where [dropbox] is set in the config.
-  ontos dropbox sync                brings the local copy up to date (context does
-                                    this on every start); the copy is read-only
+  ontos dropbox sync                brings the local copy up to date (context and
+                                    every write do this first). A write goes to
+                                    Dropbox, and is refused if the entry changed
+                                    there in the meantime
 
 categories: map mechanism invariant gotcha procedure diagnosis gap reference
 certainty:  confirmed (ran it or read it in code), inferred, suspected
@@ -118,15 +120,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// load reads the config and the store for every verb but context. Anything
+// load opens the store for a verb that only reads.
+func (a *app) load() (*ontos.Store, error) { return a.open(ontos.SyncIfMissing) }
+
+// loadForWrite opens the store for a verb that changes it. For a Dropbox copy
+// that means syncing first, and failing if that fails.
+func (a *app) loadForWrite() (*ontos.Store, error) { return a.open(ontos.SyncForWrite) }
+
+// open reads the config and the store for every verb but context. Anything
 // wrong with the store goes to stderr, so it is seen without spoiling output
 // that a caller may parse.
-func (a *app) load() (*ontos.Store, error) {
+func (a *app) open(mode ontos.SyncMode) (*ontos.Store, error) {
 	cfg, err := ontos.LoadConfig()
 	if err != nil {
 		return nil, err
 	}
-	s, err := ontos.Open(cfg, ontos.SyncIfMissing)
+	s, err := ontos.Open(cfg, mode)
 	if err != nil {
 		return nil, err
 	}

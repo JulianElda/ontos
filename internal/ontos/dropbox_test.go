@@ -275,8 +275,8 @@ func TestOpenDropboxCopy(t *testing.T) {
 	}
 
 	err = s.PutSubject(&Subject{Name: "other"})
-	if err == nil || !strings.Contains(err.Error(), "read-only copy") {
-		t.Errorf("a write to the copy: err = %v, want it refused as read-only", err)
+	if err == nil || !strings.Contains(err.Error(), "opened for reading") {
+		t.Errorf("a write to a store opened to read: err = %v, want it refused", err)
 	}
 }
 

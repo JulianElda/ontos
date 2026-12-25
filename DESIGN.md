@@ -110,15 +110,24 @@ Also a schema version on each file.
     deleted outright, means a full download again.
   - `context` syncs on every start. With a copy on hand it gives up after 5 s, carries on with
     the copy and says so under Problems. With none it waits up to 20 s, since there is nothing
-    to fall back on, and a failure is its one line. Other verbs use the copy as it is and
-    download only a missing one.
+    to fall back on, and a failure is its one line. Other verbs that read use the copy as it
+    is and download only a missing one.
   - Measured against the real API with 187 files: a resume (one `list_folder/continue`) takes
     about 0.4 s, a first download 2.5–4.5 s. Most of that is `download_zip` streaming the
     entries zip, which Dropbox builds while sending.
   - Changed files are fetched one by one, four at a time, only up to 20 of them; past that the
     two zips are fewer requests. Sixteen parallel downloads drew 429s within seconds. A 429 is
     waited out (`Retry-After`) up to three times.
-  - The copy is read-only for now: writes are refused, naming the machine to make them on.
+  - A write syncs first and fails if that fails. It then goes to Dropbox, and the copy changes
+    only once Dropbox has accepted it. There is no queue for later.
+  - No write replaces a version it was not based on. The file's `content_hash` in Dropbox has to
+    match the copy, and the upload or delete names the `rev` that came with that hash, so a
+    change in between is refused too. A new file is uploaded in mode `add`. `strict_conflict` is
+    on, because without it Dropbox brings back a file deleted elsewhere.
+  - Deleting an entry others point to is one write per file. If it fails partway, the entry is
+    still there with fewer pointers to it, and running the delete again finishes it.
+  - Writing has no setting of its own: a token without `files.content.write` keeps a machine
+    read-only.
   - Sync state (cursor, time, the current access token) sits in `.ontos-dropbox.json` in the
     copy's root, mode 0600. A store inside a folder the Dropbox app syncs is refused, so the
     copy can never be uploaded back.
@@ -151,7 +160,7 @@ entry (title, trigger, id). Removing a category from both means Claude has to se
 | `delete <id>` | Removes an entry that's no longer true. Required, since there's no history |
 | `subject add/update/list/which` | Manages subjects; `which` explains how cwd resolved |
 | `dropbox login` | Run by the user: allows the app in a browser and prints a refresh token, only that, to stdout |
-| `dropbox sync` | Brings a Dropbox copy up to date (`context` does it on every start) |
+| `dropbox sync` | Brings a Dropbox copy up to date (`context` and every write do it first) |
 
 Output is markdown by default, with `--json` as an option. Bodies go through stdin, because
 markdown in shell arguments breaks quoting. Writes are atomic (temp file + rename), and the CLI
@@ -228,10 +237,6 @@ its `full` entries). (b) is the cheapest: it costs one line per package and no e
 and (c) stay open for later without changing the store.
 
 ## v2 candidates
-
-- Writes to a Dropbox copy: upload in `writeJSON` with `WriteMode.update` and the rev last seen,
-  so Dropbox refuses a write over a change made elsewhere, and delete in `DeleteEntry`. Upload
-  first, then write the copy.
 
 - Background transcript pass (`SessionEnd` + `PreCompact` → detached `claude -p` limited to
   `Bash(ontos:*)`), if Claude turns out to forget to write in-session. It would need: untrusted-

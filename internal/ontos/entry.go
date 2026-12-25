@@ -134,7 +134,7 @@ func (s *Store) DeleteEntry(id string) ([]string, error) {
 		s.Entries[other.ID] = &updated
 		rewritten = append(rewritten, other.ID)
 	}
-	if err := os.Remove(s.entryPath(id)); err != nil {
+	if err := s.removeFile(s.entryPath(id)); err != nil {
 		return rewritten, err
 	}
 	delete(s.Entries, id)

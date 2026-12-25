@@ -46,17 +46,21 @@ Point an agent at this section. It needs `go` on `PATH` (`nix develop` in this c
 | `ontos update <id> …` | Changes only the fields given; a list flag replaces the list |
 | `ontos delete <id>` | Removes an entry and every `related` pointer to it |
 | `ontos subject add/update/list/which` | Manages subjects; `which` shows how a directory resolved |
-| `ontos dropbox login/sync` | A read-only Dropbox copy of the store, for where the Dropbox app doesn't run |
+| `ontos dropbox login/sync` | A copy of the store kept through the Dropbox API, for where the Dropbox app doesn't run |
 
 Every read verb takes `--json`. `ontos help` lists every flag.
 
 ### Without the Dropbox app
 
-A cloud session can't see a synced folder, so it reads a copy through the Dropbox API instead.
-The store has to sit in a Dropbox app folder:
+A cloud session can't see a synced folder, so it works on a copy kept through the Dropbox API
+instead. Reads use the copy. Writes sync first, go to Dropbox, and only then change the copy; one
+is refused if the file changed in Dropbox in the meantime. The store has to sit in a Dropbox app
+folder:
 
 1. At dropbox.com/developers/apps, create a *Scoped access* app with *App folder* access. On its
-   Permissions tab tick `files.metadata.read`, `files.content.read` and `files.content.write` (writes come later; a token keeps the permissions it was issued with), then Submit.
+   Permissions tab tick `files.metadata.read`, `files.content.read` and `files.content.write`,
+   then Submit. A token keeps the permissions it was issued with, so after adding one, log in
+   again (step 3). Leave out `files.content.write` for machines that should only read.
 2. Move the store into `~/Dropbox/Apps/<app name>/` and point `store` there on every machine
    that has the Dropbox app.
 3. In your own terminal, so the token never passes through an agent:

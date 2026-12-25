@@ -46,14 +46,51 @@ func TestDropboxSyncAndRead(t *testing.T) {
 	}
 
 	before := f.Total()
-	code, _, errOut := c.run("body\n", "add", "--title", "t", "--category", "gotcha", "--subject", "app",
-		"--trigger", "when t", "--certainty", "confirmed", "--body-file", "-")
-	if code != 1 || !strings.Contains(errOut, "read-only copy") {
-		t.Errorf("add exited %d with %q, want a read-only refusal", code, errOut)
-	}
+	c.ok("", "get", "aaaaaaaa")
 	if f.Total() != before {
-		t.Error("search or add went to Dropbox although a copy exists")
+		t.Error("get went to Dropbox although a copy exists")
 	}
+}
+
+func TestDropboxWrites(t *testing.T) {
+	c, f := dropboxCLI(t)
+	c.ok("", "dropbox", "sync")
+
+	id := c.add("From the cloud", "--related", "aaaaaaaa")
+	path := "/entries/" + id + ".json"
+	if got, _ := f.File(path); !strings.Contains(got, "From the cloud") {
+		t.Fatalf("after add, Dropbox has %q", got)
+	}
+	c.ok("", "update", id, "--title", "Renamed")
+	if got, _ := f.File(path); !strings.Contains(got, "Renamed") {
+		t.Errorf("after update, Dropbox has %q", got)
+	}
+	c.ok("", "update", id, "--title", "Renamed") // changes nothing, and is not refused
+
+	// A change made elsewhere since the last sync is picked up before the write.
+	f.Put("/subjects/late.json", `{"schema":1,"name":"late","url":"","path":"","uses":[]}`)
+	c.ok("", "update", id, "--subject", "late")
+	c.ok("", "subject", "update", "late", "--uses", "app")
+	if got, _ := f.File("/subjects/late.json"); !strings.Contains(got, `"app"`) {
+		t.Errorf("after subject update, Dropbox has %q", got)
+	}
+
+	if out := c.ok("", "delete", "aaaaaaaa"); !strings.Contains(out, id) {
+		t.Errorf("delete does not name the entry that pointed to it: %q", out)
+	}
+	if got, _ := f.File(path); strings.Contains(got, "aaaaaaaa") {
+		t.Errorf("the pointer is still in Dropbox: %q", got)
+	}
+	if _, ok := f.File("/entries/aaaaaaaa.json"); ok {
+		t.Error("the deleted entry is still in Dropbox")
+	}
+
+	f.Down = true
+	code, _, errOut := c.run("", "delete", id)
+	if code != 1 || !strings.Contains(errOut, "nothing was written") {
+		t.Errorf("with Dropbox down, delete exited %d with %q", code, errOut)
+	}
+	c.ok("", "get", id)
 }
 
 func TestSearchDownloadsAMissingCopy(t *testing.T) {

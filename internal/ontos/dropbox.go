@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,7 +30,7 @@ const RefreshTokenEnv = "ONTOS_DROPBOX_REFRESH_TOKEN"
 var DropboxEndpoints = struct {
 	Authorize string // the browser page that asks the user to allow the app
 	API       string // RPC calls and the token endpoint
-	Content   string // downloads
+	Content   string // downloads and uploads
 }{
 	Authorize: "https://www.dropbox.com/oauth2/authorize",
 	API:       "https://api.dropboxapi.com",
@@ -181,8 +183,11 @@ func retryAfter(resp *http.Response) time.Duration {
 
 // call sends one authorized request and returns the response if it is a 2xx;
 // otherwise it closes it and returns a DropboxError. A 401 for a cached
-// token gets one refresh and one retry; a 401 for a fresh one is final. A 429
-// waits as long as Dropbox asks, up to maxRetries times, and never past ctx.
+// token gets one refresh and one retry; a 401 for a fresh one is final. That
+// covers a missing permission too: a cached token keeps the permissions of the
+// refresh token it came from, which may since have been replaced. A 429, or a
+// write Dropbox had no room for, waits as long as Dropbox asks, up to
+// maxRetries times, and never past ctx.
 func (d *Dropbox) call(ctx context.Context, build func() (*http.Request, error)) (*http.Response, error) {
 	fresh, retries := false, 0
 	if d.AccessToken == "" || time.Until(d.Expires) < tokenSlack {
@@ -206,7 +211,8 @@ func (d *Dropbox) call(ctx context.Context, build func() (*http.Request, error))
 		}
 		err = responseError(resp)
 		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusTooManyRequests && retries < maxRetries {
+		busy := resp.StatusCode == http.StatusTooManyRequests || strings.Contains(err.Error(), "too_many_write_operations")
+		if busy && retries < maxRetries {
 			retries++
 			select {
 			case <-time.After(retryAfter(resp)):
@@ -253,17 +259,7 @@ func (d *Dropbox) rpc(ctx context.Context, endpoint string, arg, out any) error 
 // Dropbox-API-Arg header, file in the body) and returns at most limit bytes
 // of the body; a longer body is an error rather than a silently cut file.
 func (d *Dropbox) download(ctx context.Context, endpoint string, arg any, limit int64) ([]byte, error) {
-	header, err := headerJSON(arg)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := d.call(ctx, func() (*http.Request, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, DropboxEndpoints.Content+"/2/"+endpoint, nil)
-		if err == nil {
-			req.Header.Set("Dropbox-API-Arg", header)
-		}
-		return req, err
-	})
+	resp, err := d.content(ctx, endpoint, arg, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -276,6 +272,84 @@ func (d *Dropbox) download(ctx context.Context, endpoint string, arg any, limit 
 		return nil, fmt.Errorf("%s returned more than %d bytes, which no store file should reach", endpoint, limit)
 	}
 	return data, nil
+}
+
+// content calls an endpoint on the content host, which takes its argument in
+// the Dropbox-API-Arg header. body is the file to upload, or nil to download.
+func (d *Dropbox) content(ctx context.Context, endpoint string, arg any, body []byte) (*http.Response, error) {
+	header, err := headerJSON(arg)
+	if err != nil {
+		return nil, err
+	}
+	return d.call(ctx, func() (*http.Request, error) {
+		var r io.Reader
+		if body != nil {
+			r = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, DropboxEndpoints.Content+"/2/"+endpoint, r)
+		if err == nil {
+			req.Header.Set("Dropbox-API-Arg", header)
+			if body != nil {
+				req.Header.Set("Content-Type", "application/octet-stream")
+			}
+		}
+		return req, err
+	})
+}
+
+// upload writes a file, but never over a version the caller has not seen: rev
+// is the revision it replaces, or empty for a file that must not exist yet.
+// strict_conflict also refuses when the file has been deleted since, which
+// would otherwise bring it back.
+func (d *Dropbox) upload(ctx context.Context, path, rev string, data []byte) error {
+	mode := map[string]string{".tag": "add"}
+	if rev != "" {
+		mode = map[string]string{".tag": "update", "update": rev}
+	}
+	resp, err := d.content(ctx, "files/upload", map[string]any{
+		"path":            path,
+		"mode":            mode,
+		"autorename":      false,
+		"strict_conflict": true,
+		"content_hash":    contentHash(data),
+	}, data)
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
+}
+
+// remove deletes a file if rev is still its latest revision.
+func (d *Dropbox) remove(ctx context.Context, path, rev string) error {
+	var out struct{}
+	return d.rpc(ctx, "files/delete_v2", map[string]string{"path": path, "parent_rev": rev}, &out)
+}
+
+// fileVersion identifies what a file in Dropbox holds right now.
+type fileVersion struct {
+	Rev         string `json:"rev"`
+	ContentHash string `json:"content_hash"`
+}
+
+func (d *Dropbox) version(ctx context.Context, path string) (fileVersion, error) {
+	var v fileVersion
+	err := d.rpc(ctx, "files/get_metadata", map[string]string{"path": path}, &v)
+	return v, err
+}
+
+// hashBlock is the block size of Dropbox's content hash.
+const hashBlock = 4 << 20
+
+// contentHash is Dropbox's content_hash: the SHA-256 of the SHA-256 sums of
+// each 4 MiB block, in hex.
+func contentHash(data []byte) string {
+	var sums []byte
+	for block := range slices.Chunk(data, hashBlock) {
+		sum := sha256.Sum256(block)
+		sums = append(sums, sum[:]...)
+	}
+	total := sha256.Sum256(sums)
+	return hex.EncodeToString(total[:])
 }
 
 // headerJSON encodes an argument for the Dropbox-API-Arg header. HTTP

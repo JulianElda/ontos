@@ -409,39 +409,47 @@ type SyncMode int
 const (
 	// SyncAlways is for `context`: each session starts from the latest.
 	SyncAlways SyncMode = iota
-	// SyncIfMissing is for every other verb: the copy `context` made is
-	// used as it is, and only a missing one is downloaded.
+	// SyncIfMissing is for the other verbs that read: the copy `context`
+	// made is used as it is, and only a missing one is downloaded.
 	SyncIfMissing
+	// SyncForWrite is for verbs that write: the change is made to the latest
+	// version, so a failed sync is an error even with a copy on hand.
+	SyncForWrite
 )
 
 // SyncTimeouts bound how long Open waits for Dropbox. With a copy on hand it
 // gives up soon and uses the copy, because `context` holds up the first
 // answer of a session. With none there is nothing to fall back on, and a
 // first download measured 2.5-4.5 s (Dropbox builds the zip while sending
-// it), so it waits longer rather than start a session with no knowledge.
-var SyncTimeouts = struct{ WithCopy, WithoutCopy time.Duration }{
+// it), so it waits longer rather than start a session with no knowledge. A
+// write cannot fall back on the copy either, so it waits as long, and Write
+// bounds each file it then changes.
+var SyncTimeouts = struct{ WithCopy, WithoutCopy, Write time.Duration }{
 	WithCopy:    5 * time.Second,
 	WithoutCopy: 20 * time.Second,
+	Write:       20 * time.Second,
 }
 
-// readOnlyReason is what a write to a Dropbox copy is told.
-const readOnlyReason = "this store is a read-only copy of the Dropbox app folder, and ontos cannot write to Dropbox yet (fix: make the change in a session on a machine where the Dropbox app syncs the store)"
+// readOnlyReason is what a write is told when the store was opened to read.
+const readOnlyReason = "this copy of the Dropbox app folder was opened for reading, so it may be out of date and is not written to"
 
 // Open loads the store the config names. With [dropbox], the store is a local
-// copy of the app folder: Open syncs it first (as mode says), and marks it
-// read-only. A failed sync with a copy on hand is a Note, and the copy is
-// used; with no copy, it is the error.
+// copy of the app folder: Open syncs it first (as mode says), and only
+// SyncForWrite makes it writable. A failed sync with a copy on hand is a
+// Note, and the copy is used; for a write, or with no copy, it is the error.
 func Open(cfg *Config, mode SyncMode) (*Store, error) {
 	if cfg.Dropbox == nil {
 		return Load(cfg.Store)
 	}
 	syncedAt, haveCopy := MirrorSyncedAt(cfg.Store)
 	var note string
-	if mode == SyncAlways || !haveCopy {
-		d, err := NewDropbox(cfg.Dropbox)
+	var d *Dropbox
+	if mode != SyncIfMissing || !haveCopy {
+		var err error
+		d, err = NewDropbox(cfg.Dropbox)
 		if err == nil {
 			timeout := SyncTimeouts.WithoutCopy
-			if haveCopy {
+			if haveCopy && mode != SyncForWrite {
 				timeout = SyncTimeouts.WithCopy
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -451,6 +459,8 @@ func Open(cfg *Config, mode SyncMode) (*Store, error) {
 		switch {
 		case err != nil && !haveCopy:
 			return nil, fmt.Errorf("there is no copy of the Dropbox store yet, and downloading it failed: %w", err)
+		case err != nil && mode == SyncForWrite:
+			return nil, fmt.Errorf("nothing was written, because a write starts from the latest version and syncing with Dropbox failed: %w (fix: run the command again once `ontos dropbox sync` works)", err)
 		case err != nil:
 			note = fmt.Sprintf("Dropbox sync failed, so these entries are the copy from %s: %v (fix: `ontos dropbox sync` retries)",
 				syncedAt.Local().Format("2006-01-02 15:04"), err)
@@ -463,6 +473,100 @@ func Open(cfg *Config, mode SyncMode) (*Store, error) {
 	if note != "" {
 		s.Notes = append(s.Notes, note)
 	}
-	s.ReadOnly = readOnlyReason
+	if mode == SyncForWrite {
+		s.remote = &remote{d: d, dir: cfg.Store}
+	} else {
+		s.ReadOnly = readOnlyReason
+	}
 	return s, nil
+}
+
+// remote is the app folder a copy in dir came from. It changes one file at a
+// time, and only if Dropbox still holds the version the copy does.
+type remote struct {
+	d   *Dropbox
+	dir string
+}
+
+// put uploads data as the new content of the store file at local, whose
+// current content in the copy is what the change was based on.
+func (r *remote) put(local string, data []byte) error {
+	return r.change(local, func(ctx context.Context, path string) error {
+		old, err := os.ReadFile(local)
+		if errors.Is(err, fs.ErrNotExist) {
+			return r.d.upload(ctx, path, "", data)
+		}
+		if err != nil {
+			return err
+		}
+		rev, err := r.rev(ctx, path, old)
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(old, data) {
+			// Dropbox already holds exactly this, so there is nothing to send.
+			return nil
+		}
+		return r.d.upload(ctx, path, rev, data)
+	})
+}
+
+// remove deletes the store file at local from Dropbox.
+func (r *remote) remove(local string) error {
+	return r.change(local, func(ctx context.Context, path string) error {
+		old, err := os.ReadFile(local)
+		if err != nil {
+			return err
+		}
+		rev, err := r.rev(ctx, path, old)
+		if err != nil {
+			return err
+		}
+		return r.d.remove(ctx, path, rev)
+	})
+}
+
+// errChanged means Dropbox no longer holds the version the copy does.
+var errChanged = errors.New("it has changed in Dropbox")
+
+// rev returns the revision of the file at path, provided it still holds want.
+// Comparing content hashes spares the copy from recording a rev per file.
+func (r *remote) rev(ctx context.Context, path string, want []byte) (string, error) {
+	v, err := r.d.version(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	if v.ContentHash != contentHash(want) {
+		return "", errChanged
+	}
+	return v.Rev, nil
+}
+
+// change runs one change to the store file at local, handing it the file's
+// path in the app folder, and turns a refusal into an error naming the fix.
+func (r *remote) change(local string, do func(ctx context.Context, path string) error) error {
+	rel, err := filepath.Rel(r.dir, local)
+	if err != nil {
+		return err
+	}
+	rel = filepath.ToSlash(rel)
+	ctx, cancel := context.WithTimeout(context.Background(), SyncTimeouts.Write)
+	defer cancel()
+	err = do(ctx, "/"+rel)
+	var refused *DropboxError
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errChanged),
+		hasSummary(err, "path/conflict"), hasSummary(err, "path/not_found"),
+		hasSummary(err, "path_write/conflict"), hasSummary(err, "path_lookup/not_found"):
+		return fmt.Errorf("%s was changed, added or deleted in Dropbox after this copy was synced, so it was not written (fix: `ontos dropbox sync`, read it again, then redo the change)", rel)
+	case hasSummary(err, "missing_scope"):
+		return fmt.Errorf("the token in %s may read the store but not write it: %w (fix: tick files.content.write on the Dropbox app's Permissions tab and press Submit, then %s)", RefreshTokenEnv, err, loginHint(r.d.AppKey))
+	case errors.As(err, &refused) && refused.Status < 500:
+		return fmt.Errorf("writing %s to Dropbox: %w", rel, err)
+	default:
+		// No answer, or a server error: the write may still have been carried out.
+		return fmt.Errorf("writing %s to Dropbox: %w (fix: `ontos dropbox sync`, then check whether the change arrived before making it again)", rel, err)
+	}
 }

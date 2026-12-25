@@ -43,8 +43,8 @@ internal/ontos/search.go   term matching, scoring, filters
 internal/ontos/context.go  what a session starts with, and its markdown
 internal/ontos/rules.go    the maintenance rules context prints
 internal/ontos/conflicts.go sync-conflict file names
-internal/ontos/dropbox.go  the Dropbox API: tokens, PKCE login, RPC and download calls
-internal/ontos/mirror.go   Sync (a Dropbox copy), Open (sync, then Load)
+internal/ontos/dropbox.go  the Dropbox API: tokens, PKCE login, RPC, download and upload calls
+internal/ontos/mirror.go   Sync (a Dropbox copy), Open (sync, then Load), remote (writes to Dropbox)
 internal/dropboxfake/      a fake Dropbox API, imported only by tests
 ```
 
@@ -62,9 +62,12 @@ Rules that hold the design in place:
   becomes one line naming the fix. Keep both properties; `TestContextWithoutConfigExitsZero`
   and `TestContextBadArgumentsExitZero` pin them.
 - **Verbs load through `Open`, not `Load`.** With `[dropbox]` in the config, `Open` syncs the
-  copy first and marks it read-only. `context` gives up on Dropbox after 5 s when it has a copy to
-  fall back on, so a slow API never holds up a session, and waits up to 20 s for a first copy. `TestOpenGivesUp` and
-  `TestContextWithDropbox` pin that.
+  copy as the mode asks. `context` gives up on Dropbox after 5 s when it has a copy to fall back
+  on, so a slow API never holds up a session, and waits up to 20 s for a first copy.
+  `TestOpenGivesUp` and `TestContextWithDropbox` pin that.
+- **A verb that writes opens the store with `loadForWrite`.** Any other mode leaves a Dropbox copy
+  read-only. Store files change only through `writeJSON` and `removeFile`, which go to Dropbox
+  first and refuse a file that changed there since the sync. `remote_test.go` pins both.
 - **Reads survive a bad file; writes do not.** A file that fails to load becomes a
   `Store.Problems` line, which `context` prints and other verbs send to stderr. Every write
   checks `Writable` first, so nothing is written over a store that isn't fully read.

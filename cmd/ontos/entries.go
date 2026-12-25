@@ -171,7 +171,7 @@ func (a *app) cmdAdd(args []string) error {
 		return fmt.Errorf("missing required flag(s): %s", strings.Join(missing, ", "))
 	}
 
-	s, err := a.load()
+	s, err := a.loadForWrite()
 	if err != nil {
 		return err
 	}
@@ -187,15 +187,15 @@ func (a *app) cmdAdd(args []string) error {
 
 func (a *app) cmdUpdate(args []string) error {
 	fs := a.newFlagSet("update", "ontos update <id> [--title t] [--category c] [--subject s...] [--trigger t] [--certainty c] [--body-file f|-] [--tag t...] [--checked c] [--source p...] [--related id...]")
-	s, err := a.load()
-	if err != nil {
-		return err
-	}
 	// The id comes first on the command line but the flags bind onto the
 	// entry it names, so find it before parsing.
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		fs.Usage()
 		return fmt.Errorf("name the entry to update first: ontos update <id> [flags]")
+	}
+	s, err := a.loadForWrite()
+	if err != nil {
+		return err
 	}
 	old, err := s.Entry(args[0])
 	if err != nil {
@@ -236,7 +236,7 @@ func (a *app) cmdDelete(args []string) error {
 		fs.Usage()
 		return fmt.Errorf("name exactly one id")
 	}
-	s, err := a.load()
+	s, err := a.loadForWrite()
 	if err != nil {
 		return err
 	}

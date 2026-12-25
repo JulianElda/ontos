@@ -65,7 +65,7 @@ func (a *app) cmdSubjectAdd(args []string) error {
 		}
 	}
 
-	s, err := a.load()
+	s, err := a.loadForWrite()
 	if err != nil {
 		return err
 	}
@@ -101,7 +101,7 @@ func (a *app) cmdSubjectUpdate(args []string) error {
 		return fmt.Errorf("nothing to update: give at least one flag")
 	}
 
-	s, err := a.load()
+	s, err := a.loadForWrite()
 	if err != nil {
 		return err
 	}

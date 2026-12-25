@@ -34,8 +34,11 @@ type Store struct {
 	// as a Dropbox copy that could not be brought up to date.
 	Notes []string
 	// ReadOnly, when set, is why this store cannot be written: it is a
-	// Dropbox copy, which only ever changes by syncing.
+	// Dropbox copy that was not synced first (see Open).
 	ReadOnly string
+	// remote, when set, is the Dropbox app folder Dir is a copy of. Every
+	// write goes there first.
+	remote *remote
 }
 
 func (s *Store) entriesDir() string  { return filepath.Join(s.Dir, "entries") }
@@ -180,12 +183,31 @@ func (s *Store) Writable() error {
 		strings.Join(s.Problems, "\n  "))
 }
 
+// writeJSON writes one store file. For a Dropbox copy the upload comes first,
+// so a refused one leaves the copy as it was. If only the local write fails,
+// the next sync brings the change back.
 func (s *Store) writeJSON(path string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(path, append(data, '\n'))
+	data = append(data, '\n')
+	if s.remote != nil {
+		if err := s.remote.put(path, data); err != nil {
+			return err
+		}
+	}
+	return writeAtomic(path, data)
+}
+
+// removeFile deletes a store file, in Dropbox first like writeJSON.
+func (s *Store) removeFile(path string) error {
+	if s.remote != nil {
+		if err := s.remote.remove(path); err != nil {
+			return err
+		}
+	}
+	return os.Remove(path)
 }
 
 // writeAtomic replaces path in one rename, so a sync client (or a reader) only
